@@ -1,6 +1,6 @@
 # C# Skills
 
-Навыки для AI-агентов, работающих с C# и .NET. Формат совместим с [skills CLI](https://github.com/vercel-labs/skills).
+Навыки для AI-агентов, работающих с C# и .NET, а также универсальное инженерное ревью. Формат совместим с [skills CLI](https://github.com/vercel-labs/skills).
 
 ## Установка
 
@@ -20,6 +20,12 @@ npx skills add csharp-ru/skills --skill csharp-feature-development --global
 
 ```sh
 npx skills add csharp-ru/skills --skill csharp-backend-review --global
+```
+
+Установить универсальное инженерное ревью глобально:
+
+```sh
+npx skills add csharp-ru/skills --skill csharp-ru-engineering-review --global
 ```
 
 Для конкретного агента можно добавить `--agent codex` или выбрать его в интерактивном меню. Без `--global` навык устанавливается в текущий проект.
@@ -42,6 +48,7 @@ npx skills update --global
 | --- | --- |
 | [csharp-feature-development](skills/csharp-feature-development/SKILL.md) | Preflight, минимальная реализация и self-review backend-фичи с учетом правил команды. |
 | [csharp-backend-review](skills/csharp-backend-review/SKILL.md) | Ревью C#/.NET backend: сложность, адаптеры, SQL, DI, контракты, тесты и готовность к review. |
+| [csharp-ru-engineering-review](skills/csharp-ru-engineering-review/SKILL.md) | Независимое ревью полного diff: требования, обоснованность компонентов, overengineering, доказательства и готовность к PR/MR. |
 
 ## Использование
 
@@ -50,6 +57,7 @@ npx skills update --global
 ```text
 $csharp-feature-development изучи проект, подготовь минимальный план и реализуй новую backend-фичу
 $csharp-backend-review проверь текущий diff перед code review
+$csharp-ru-engineering-review проверь весь diff перед MR, только анализ
 ```
 
 Навыки учитывают правила репозитория и не требуют одинаковой архитектуры от всех проектов. Разработка не заменяет независимое ревью. Сам навык не дает разрешение на commit, push или публикацию ответов от имени пользователя.
