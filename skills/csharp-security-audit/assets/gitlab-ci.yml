@@ -1,0 +1,16 @@
+# Confirm unit/API isolation and approved restore sources before using these flags.
+# Example only: configure a trusted ephemeral runner with Python, Git, SDK and
+# the approved plan preinstalled. Do not mount production credentials.
+defensive-acceptance:
+  stage: test
+  timeout: 20m
+  tags: [isolated-dotnet]
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - |
+      report_dir="$(mktemp -d)"
+      trap 'rm -rf "$report_dir"' EXIT
+      python3 -I /opt/trusted-skills/csharp-security-audit/scripts/dotnet_profile.py \
+        --plan /opt/trusted-plans/dotnet-plan.json \
+        --report "$report_dir/defensive-report.json" --approved --ready unit --ready api --ready restore
