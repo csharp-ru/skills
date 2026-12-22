@@ -26,6 +26,36 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(profile.audit_reason(b"NU1904", 1), "policy-failure")
         self.assertEqual(profile.classify(b"Permission denied NamedPipeServerStream", 1), "ipc-denied")
 
+    def test_summary(self):
+        raw = b"Test run summary: Passed!\n  total: 3\n  succeeded: 3\n  failed: 0\n  skipped: 0\n"
+        self.assertEqual(profile.mtp_counts(raw)["passed"], 3)
+        for bad in [raw + raw, raw.replace(b"total: 3", b"total: 2"), b"no tests",
+                    raw.replace(b"Passed!", b"Failed!"), raw.replace(b"skipped:", b"absent:")]:
+            self.assertIsNone(profile.mtp_counts(bad))
+
+    def test_monorepo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            src.mkdir()
+            (src / "global.json").write_text("{}")
+            (src / "Example.slnx").touch()
+            (src / "obj").mkdir()
+            (src / "obj/Ignored.csproj").touch()
+            for i in range(98):
+                (src / f"UnitTests{i}.csproj").write_text("<IsTestProject>true</IsTestProject>")
+            with patch.object(subprocess, "check_output", side_effect=AssertionError):
+                plan = profile.discover(root)
+            self.assertEqual(len(plan["dotnet"]), 98)
+            self.assertEqual(len(plan["inventory"]["context"]), 2)
+            def run(check, cwd, block, inspect):
+                return {"status": "BLOCKED"}
+            with patch.object(profile, "ipc_available", return_value=False):
+                self.assertEqual(len(profile.prepare(root, plan, [], run)[2]), 98)
+            (src / "New.csproj").touch()
+            with self.assertRaises(ValueError):
+                profile.prepare(root, plan, [], run)
+
     def test_runners(self):
         for runner, flag in [("VSTest", "--logger"), ("bridge", "--"),
                              ("Microsoft.Testing.Platform", "--project")]:
@@ -68,8 +98,10 @@ class ProfileTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("RUN_DOTNET_SMOKE") == "1", "requires .NET SDK and public NuGet")
 class DotnetSmoke(unittest.TestCase):
     def test_both_runners(self):
-        for name, runner in [("xunit", "VSTest"), ("mstest", "Microsoft.Testing.Platform")]:
-            with self.subTest(runner=runner), tempfile.TemporaryDirectory() as tmp:
+        for name, runner, console in [("xunit", "VSTest", False),
+                                      ("mstest", "Microsoft.Testing.Platform", False),
+                                      ("mstest", "Microsoft.Testing.Platform", True)]:
+            with self.subTest(runner=runner, console=console), tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
                 root = folder / "Demo"
                 root.mkdir()
@@ -80,17 +112,35 @@ class DotnetSmoke(unittest.TestCase):
                 if name == "mstest":
                     args += ["--test-runner", runner]
                 subprocess.run(args, cwd=root, check=True)
+                if console:
+                    (root / "Demo.csproj").write_text(
+                        '<Project Sdk="MSTest.Sdk/4.0.1"><PropertyGroup>'
+                        '<TargetFramework>net' + os.environ["TEST_SDK"].split(".")[0] + '.0</TargetFramework>'
+                        '<ImplicitUsings>enable</ImplicitUsings>'
+                        '<TestingExtensionsProfile>None</TestingExtensionsProfile>'
+                        '</PropertyGroup></Project>')
+                    (root / "GlobalUsings.cs").write_text("global using Microsoft.VisualStudio.TestTools.UnitTesting;")
                 (root / ".gitignore").write_text("bin/\nobj/\nTestResults/\n")
                 for cmd in [["init", "-q"], ["add", "."], ["-c", "user.name=Test",
                             "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture"]]:
                     subprocess.run(["git", *cmd], cwd=root, check=True)
                 plan, report = folder / "plan.json", folder / "result.json"
-                plan.write_text(json.dumps({"dotnet": [{"project": "Demo.csproj", "profile": "unit"}]}))
+                discovered = profile.discover(root)
+                self.assertEqual(len(discovered["dotnet"]), 1)
+                discovered["dotnet"][0]["profile"] = "unit"
+                discovered["configuration"] = "Release"
+                plan.write_text(json.dumps(discovered))
                 result = subprocess.run([sys.executable, "-I", str(SCRIPTS / "dotnet_profile.py"),
                                          "--root", str(root), "--approved", "--plan", str(plan),
                                          "--report", str(report), "--ready", "unit", "--ready", "restore"])
                 data = json.loads(report.read_bytes())
+                if console and result.returncode:
+                    subprocess.run(["dotnet", "test", "--project", "Demo.csproj", "--no-restore",
+                                    "--configuration", "Release"], cwd=root)
                 self.assertEqual(result.returncode, 0, data)
+                if console:
+                    self.assertFalse(profile.supports_trx(root / "obj/project.assets.json"))
+                    self.assertEqual(data["checks"][-1]["kind"], "summary")
                 self.assertEqual(data["diagnostics"][0]["runner"], runner)
                 self.assertEqual(data["diagnostics"][0]["sdk"], os.environ["TEST_SDK"])
                 self.assertGreater(data["checks"][-1]["tests"]["passed"], 0)
