@@ -1,7 +1,7 @@
 """Approved .NET checks. No sandbox creation, service startup or feed selection."""
 import argparse
-import subprocess
 import importlib.util
+import subprocess
 import json
 import sys
 import os
@@ -58,6 +58,7 @@ def raise_error(error):
 def discover(root, evaluate=False):
     """Keep ambiguous projects visible. Never execute MSBuild in static mode."""
     projects, unknown, non_tests, context = [], [], [], []
+    hints = {}
     for path in project_files(root):
         rel = path.relative_to(root).as_posix()
         if path.suffix.lower() not in {".csproj", ".fsproj", ".vbproj"}:
@@ -68,6 +69,11 @@ def discover(root, evaluate=False):
                 context.append(rel)
             continue
         xml = re.sub(r"<!--.*?-->", "", path.read_text(encoding="utf-8-sig", errors="replace"), flags=re.S)
+        dependencies = sorted({name for name in ("Testcontainers", "Kafka", "Npgsql", "Redis",
+                                "WireMock", "Keycloak", "SqlServer", "RabbitMQ", "MongoDB")
+                               if re.search(r"(?i)PackageReference[^>]*" + name, xml)})
+        if dependencies:
+            hints[rel] = dependencies
         marker = re.search(r"<IsTestProject>\s*(true|false)\s*</IsTestProject>", xml, re.I)
         test = bool(re.search(r'Microsoft\.NET\.Test\.Sdk|MSTest\.Sdk|Microsoft\.Testing\.Platform|'
                               r'<(?:IsTestingPlatformApplication|EnableMSTestRunner)>\s*true|'
@@ -94,9 +100,12 @@ def discover(root, evaluate=False):
         name = path.stem.lower()
         group = ("api" if "api" in name else "integration" if re.search("integration|e2e|functional", name)
                  else "unit" if "unit" in name else "unclassified")
+        if dependencies and group == "unit":
+            group = "unclassified"
         projects.append({"project": rel, "profile": group})
-    return {"dotnet": projects, "inventory": {"unknown": unknown, "nonTests": non_tests,
-                                             "context": context}}
+    return {"dotnet": projects, "configuration": "Release", "evidence": "auto",
+            "inventory": {"unknown": unknown, "nonTests": non_tests,
+                                             "context": context, "dependencyHints": hints}}
 
 
 def create_plan():
@@ -208,7 +217,8 @@ def prepare(root, plan, ready, run):
     if not isinstance(plan, dict) or "dotnet" not in plan:
         raise ValueError("expected dotnet plan")
     projects = plan["dotnet"]
-    if set(plan) - {"dotnet", "inventory", "configuration", "evidence"} or not isinstance(projects, list) or not projects:
+    if (set(plan) - {"dotnet", "inventory", "configuration", "evidence"}
+            or not isinstance(projects, list) or not projects):
         raise ValueError("invalid project list")
     configuration = plan.get("configuration", "Debug")
     evidence = plan.get("evidence", "auto")
@@ -216,7 +226,8 @@ def prepare(root, plan, ready, run):
         raise ValueError("invalid options")
     specs = []
     for item in projects:
-        if not isinstance(item, dict) or set(item) != {"project", "profile"} or item["profile"] not in PROFILES | {"unclassified"}:
+        if (not isinstance(item, dict) or set(item) != {"project", "profile"}
+                or item["profile"] not in PROFILES | {"unclassified"}):
             raise ValueError("invalid profile")
         if not isinstance(item["project"], str) or Path(item["project"]).is_absolute():
             raise ValueError("relative project required")
@@ -226,13 +237,16 @@ def prepare(root, plan, ready, run):
         specs.append((path, item["profile"]))
     if "inventory" in plan:
         inventory = plan["inventory"]
-        if inventory["unknown"]:
-            raise ValueError("resolve unknown projects before approval")
-        listed = [item["project"] for item in projects] + inventory["nonTests"]
+        if not isinstance(inventory, dict) or not all(
+                isinstance(inventory.get(key), list) and all(isinstance(p, str) for p in inventory[key])
+                for key in ("nonTests", "unknown")):
+            raise ValueError("invalid inventory")
+        listed = [item["project"] for item in projects] + inventory["nonTests"] + inventory["unknown"]
         current = [p.relative_to(root).as_posix() for p in project_files(root)
                    if p.suffix.lower() in {".csproj", ".vbproj", ".fsproj"}]
         if sorted(listed) != sorted(current):
             raise ValueError("inventory changed")
+        specs.extend((root / rel, "unclassified") for rel in inventory["unknown"])
     checks, results, diagnostics = [], [], []
     ipc = ipc_available()
     for i, (path, profile) in enumerate(specs, 1):
@@ -245,7 +259,8 @@ def prepare(root, plan, ready, run):
         def step(name, args, block=None, inspect=classify, kind="exit"):
             check = dict(id=label + "-" + name, kind=kind, argv=args, timeout=600)
             check["cwd"] = str(cwd.relative_to(root))
-            check["group"] = (profile if name.startswith("tests-") else
+            check["project"] = path.name
+            check["group"] = (profile if name.startswith("tests-") or name == "classification" else
                               "dependencies" if name == "audit" else
                               "build" if name == "build" else "environment")
             checks.append(check)
@@ -263,14 +278,20 @@ def prepare(root, plan, ready, run):
 
         missing = None if path.is_file() else "missing-project"
         if profile == "unclassified":
-            missing = "profile-unconfirmed"
+            step("classification", [], "profile-unconfirmed", kind="summary")
+            info["executed"] = False
+            continue
         valid = step("sdk", ["dotnet", "--version"], missing, sdk)
         base = ["dotnet", "msbuild", "./" + path.name, "-verbosity:quiet", "-p:Configuration=" + configuration]
         audit = base + ["-t:Restore", "-p:RestoreForce=true", "-getProperty:" + AUDIT,
                         "-warnAsError:NU1900;NU1903;NU1904;NU1905"]
         blocked = None if valid else "sdk-unavailable"
+        def inspect_audit(data, code):
+            info["nugetCodes"] = sorted(set(x.decode() for x in re.findall(rb"\bNU(?:190[0-5]|130[01])\b", data)))
+            return audit_reason(data, code, info)
+
         step("audit", audit, blocked or (None if "restore" in ready else "restore-not-approved"),
-             lambda data, code: audit_reason(data, code, info))
+             inspect_audit)
         props = {}
 
         def evaluate(data, code):

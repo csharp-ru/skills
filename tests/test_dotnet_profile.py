@@ -56,6 +56,24 @@ class ProfileTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 profile.prepare(root, plan, [], run)
 
+    def test_ambiguous_projects_are_visible_without_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "UnitTests.csproj").write_text(
+                '<IsTestProject>true</IsTestProject><PackageReference Include="Testcontainers.Redis"/>')
+            (root / "Unknown.fsproj").write_text("<Project/>")
+            plan = profile.discover(root)
+            self.assertEqual(plan["inventory"]["dependencyHints"]["UnitTests.csproj"],
+                             ["Redis", "Testcontainers"])
+            def blocked(check, cwd, reason, inspect, **kwargs):
+                self.assertEqual(check["argv"], [])
+                self.assertEqual(reason, "profile-unconfirmed")
+                return {"status": "BLOCKED"}
+            with patch.object(profile, "ipc_available", return_value=False):
+                _, rows, info = profile.prepare(root, plan, ["unit", "restore"], blocked)
+            self.assertEqual(len(rows), 2)
+            self.assertFalse(any(item["executed"] for item in info))
+
     def test_runners(self):
         for runner, flag in [("VSTest", "--logger"), ("bridge", "--"),
                              ("Microsoft.Testing.Platform", "--project")]:
@@ -134,9 +152,6 @@ class DotnetSmoke(unittest.TestCase):
                                          "--root", str(root), "--approved", "--plan", str(plan),
                                          "--report", str(report), "--ready", "unit", "--ready", "restore"])
                 data = json.loads(report.read_bytes())
-                if console and result.returncode:
-                    subprocess.run(["dotnet", "test", "--project", "Demo.csproj", "--no-restore",
-                                    "--configuration", "Release"], cwd=root)
                 self.assertEqual(result.returncode, 0, data)
                 if console:
                     self.assertFalse(profile.supports_trx(root / "obj/project.assets.json"))
