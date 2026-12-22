@@ -1,0 +1,90 @@
+name: Skill security
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact revision
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$EXPECTED_SHA" in
+            (*[!0-9a-f]*|'') exit 1 ;;
+          esac
+          case "${#EXPECTED_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          [[ "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          git init --object-format="$format" .
+          git fetch --no-tags --depth=1 "https://github.com/$SOURCE_REPOSITORY.git" "$EXPECTED_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Install inspection tools outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 -m venv tools
+          tools/bin/pip install snyk-agent-scan==0.7.4 bandit==1.8.6
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Check files and inspect skill inventory
+        run: python3 -I .github/check_skills.py
+      - name: Check Python scripts for medium and high severity issues
+        run: |
+          if find skills -name '*.py' -print -quit | grep -q .; then
+            bandit -r skills -ll -q
+          fi
+  snyk:
+    needs: local
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact revision
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$EXPECTED_SHA" in
+            (*[!0-9a-f]*|'') exit 1 ;;
+          esac
+          case "${#EXPECTED_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          [[ "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          git init --object-format="$format" .
+          git fetch --no-tags --depth=1 "https://github.com/$SOURCE_REPOSITORY.git" "$EXPECTED_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Install pinned scanner
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 -m venv tools
+          tools/bin/pip install snyk-agent-scan==0.7.4
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Scan public skills with Snyk
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          if [ -z "$SNYK_TOKEN" ]; then
+            echo "::error::Cloud scan blocked. Configure SNYK_TOKEN in Actions secrets."
+            exit 1
+          fi
+          test -d skills && test ! -L skills
+          if find skills -type l -print -quit | grep -q .; then exit 1; fi
+          cd "$RUNNER_TEMP"
+          tools/bin/snyk-agent-scan scan --json "$GITHUB_WORKSPACE/skills" > response.json
+      - name: Require complete analysis and no risks
+        run: python3 -I .github/check_skills.py --response "$RUNNER_TEMP/response.json"
