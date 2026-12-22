@@ -86,5 +86,5 @@ jobs:
           if find skills -type l -print -quit | grep -q .; then exit 1; fi
           cd "$RUNNER_TEMP"
           tools/bin/snyk-agent-scan scan --json "$GITHUB_WORKSPACE/skills" > response.json
-      - name: Require complete analysis and no risks
+      - name: Require risk-free analysis or report exhausted quota
         run: python3 -I .github/check_skills.py --response "$RUNNER_TEMP/response.json"
