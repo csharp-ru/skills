@@ -1,0 +1,38 @@
+name: .NET audit profile
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['10.0.100', '11.0.100']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Fetch pinned shared harness
+        env:
+          REVISION: 65e09fa492c3c99f4f5fcf7d336344de6bafb58538fd9e173e3b6c1443b48f19
+        run: |
+          set -eu
+          git init --object-format=sha256 "$RUNNER_TEMP/shared"
+          git -C "$RUNNER_TEMP/shared" fetch --no-tags --depth=1 https://github.com/Angular-RU/skills.git "$REVISION"
+          test "$(git -C "$RUNNER_TEMP/shared" rev-parse FETCH_HEAD)" = "$REVISION"
+          git -C "$RUNNER_TEMP/shared" show FETCH_HEAD:skills/execution-harness/scripts/harness.py > "$RUNNER_TEMP/harness.py"
+      - name: Test VSTest and Microsoft.Testing.Platform on synthetic projects
+        env:
+          RUN_DOTNET_SMOKE: '1'
+          TEST_SDK: ${{ matrix.sdk }}
+          EXECUTION_HARNESS: ${{ runner.temp }}/harness.py
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+        run: python3 -m unittest discover -s tests -v

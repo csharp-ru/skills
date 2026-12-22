@@ -1,0 +1,6 @@
+{
+  "dotnet": [
+    {"project": "tests/Example.Tests/Example.Tests.csproj", "profile": "unit"},
+    {"project": "tests/Example.ApiTests/Example.ApiTests.csproj", "profile": "api"}
+  ]
+}

@@ -1,0 +1,23 @@
+# Confirm unit/API isolation and approved restore sources before using these flags.
+# Example only: use a preprovisioned, disposable runner restricted to trusted revisions.
+# Do not route arbitrary fork PRs to this runner. Adapt paths and package sources.
+name: Defensive acceptance
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: [self-hosted, ephemeral, isolated-dotnet]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run trusted validation plan
+        run: |
+          python3 -I /opt/trusted-skills/csharp-security-audit/scripts/dotnet_profile.py \
+            --plan /opt/trusted-plans/dotnet-plan.json \
+            --report "$RUNNER_TEMP/defensive-report.json" --approved --ready unit --ready api --ready restore
