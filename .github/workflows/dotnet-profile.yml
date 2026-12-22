@@ -22,7 +22,7 @@ jobs:
           dotnet-version: ${{ matrix.sdk }}
       - name: Fetch pinned shared harness
         env:
-          REVISION: 65e09fa492c3c99f4f5fcf7d336344de6bafb58538fd9e173e3b6c1443b48f19
+          REVISION: 718777772f106ddbf1985dac79444816ec7c20fdf9ef0a579e561bb641f34a5b
         run: |
           set -eu
           git init --object-format=sha256 "$RUNNER_TEMP/shared"
