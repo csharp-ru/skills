@@ -74,28 +74,33 @@ def discover(root, evaluate=False):
                                if re.search(r"(?i)PackageReference[^>]*" + name, xml)})
         if dependencies:
             hints[rel] = dependencies
-        marker = re.search(r"<IsTestProject>\s*(true|false)\s*</IsTestProject>", xml, re.I)
+        markers = {value.lower() for value in re.findall(
+            r"<IsTestProject(?:\s[^>]*)?>\s*(true|false)\s*</IsTestProject>", xml, re.I)}
         test = bool(re.search(r'Microsoft\.NET\.Test\.Sdk|MSTest\.Sdk|Microsoft\.Testing\.Platform|'
                               r'<(?:IsTestingPlatformApplication|EnableMSTestRunner)>\s*true|'
                               r'Include\s*=\s*["\x27](?:xunit(?:\.v3)?|MSTest|NUnit)["\x27]', xml, re.I))
-        if marker:
-            test = marker[1].lower() == "true"
+        if markers:
+            test = markers == {"true"}
         if evaluate:
             try:
                 raw = subprocess.check_output(
                     ["dotnet", "msbuild", "./" + path.name, "-verbosity:quiet",
-                     "-getProperty:IsTestProject,IsTestingPlatformApplication,EnableMSTestRunner"],
+                     "-p:Configuration=Release",
+                     "-getProperty:IsTestProject,IsTestingPlatformApplication,EnableMSTestRunner,TargetFramework,TargetFrameworks"],
                     cwd=path.parent, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
                 props = properties(raw)
-                test = test or any(v.lower() == "true" for v in props.values())
-                if not test and props.get("IsTestProject", "").lower() == "false":
+                test = test or any(props[key].lower() == "true" for key in (
+                    "IsTestProject", "IsTestingPlatformApplication", "EnableMSTestRunner"))
+                # The outer build may not apply target-specific test properties.
+                if (not test and props["IsTestProject"].lower() == "false"
+                        and props["TargetFramework"] and not props["TargetFrameworks"]):
                     non_tests.append(rel)
                     continue
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
                 unknown.append(rel)
                 continue
         if not test:
-            (non_tests if marker else unknown).append(rel)
+            unknown.append(rel)
             continue
         name = path.stem.lower()
         group = ("api" if "api" in name else "integration" if re.search("integration|e2e|functional", name)
