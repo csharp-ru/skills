@@ -74,6 +74,48 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertFalse(any(item["executed"] for item in info))
 
+    def test_static_false_test_markers_remain_unresolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ConditionalUnitTests.csproj").write_text(
+                '<Project><PropertyGroup Condition="$(Configuration) == Debug">'
+                '<IsTestProject>false</IsTestProject></PropertyGroup>'
+                '<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>')
+            (root / "ImportedUnitTests.csproj").write_text(
+                '<Project><PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup>'
+                '<Import Project="Tests.targets"/></Project>')
+            (root / "SimpleUnitTests.csproj").write_text('<IsTestProject>true</IsTestProject>')
+            with patch.object(subprocess, "check_output", side_effect=AssertionError):
+                plan = profile.discover(root)
+            self.assertEqual(plan["inventory"]["nonTests"], [])
+            self.assertEqual(plan["inventory"]["unknown"],
+                             ["ConditionalUnitTests.csproj", "ImportedUnitTests.csproj"])
+            self.assertEqual(plan["dotnet"], [{"project": "SimpleUnitTests.csproj", "profile": "unit"}])
+
+    def test_evaluated_false_outer_build_does_not_exclude_multitarget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Multi.csproj").write_text('<Project/>')
+            (root / "Plain.csproj").write_text('<Project/>')
+            (root / "ReleaseUnitTests.csproj").write_text('<Project/>')
+
+            def evaluate(args, **kwargs):
+                props = dict(IsTestProject="false", IsTestingPlatformApplication="false",
+                             EnableMSTestRunner="false", TargetFramework="net10.0", TargetFrameworks="")
+                if args[2] == "./Multi.csproj":
+                    props.update(TargetFramework="", TargetFrameworks="net9.0;net10.0")
+                elif args[2] == "./ReleaseUnitTests.csproj":
+                    props.update(IsTestProject="true")
+                return json.dumps({"Properties": props}).encode()
+
+            with patch.object(subprocess, "check_output", side_effect=evaluate) as calls:
+                plan = profile.discover(root, evaluate=True)
+            self.assertEqual(plan["inventory"]["unknown"], ["Multi.csproj"])
+            for call in calls.call_args_list:
+                self.assertIn("-p:Configuration=Release", call.args[0])
+            self.assertEqual(plan["inventory"]["nonTests"], ["Plain.csproj"])
+            self.assertEqual(plan["dotnet"], [{"project": "ReleaseUnitTests.csproj", "profile": "unit"}])
+
     def test_runners(self):
         for runner, flag in [("VSTest", "--logger"), ("bridge", "--"),
                              ("Microsoft.Testing.Platform", "--project")]:
