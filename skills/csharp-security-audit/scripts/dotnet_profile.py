@@ -156,11 +156,29 @@ def runner(directory):
     return "VSTest"
 
 
-def supports_trx(assets):
+def supports_trx(assets, framework):
+    """Use the restored target graph, not the union of libraries for all TFMs."""
     try:
-        libraries = json.loads(assets.read_bytes())["libraries"]
-        return any(k.lower().startswith("microsoft.testing.extensions.trxreport/") for k in libraries)
-    except (OSError, ValueError, KeyError, TypeError):
+        lock = json.loads(assets.read_bytes())
+        targets = lock["targets"]
+        if not framework or not isinstance(targets, dict):
+            return False
+        # NuGet may normalize a target alias (e.g. net10.0-windows).
+        frameworks = lock.get("project", {}).get("frameworks", {})
+        aliases = {key for key, value in frameworks.items()
+                   if value.get("targetAlias") == framework}
+        if len(aliases) > 1:
+            return False
+        target = next(iter(aliases), framework)
+        graphs = [graph for key, graph in targets.items()
+                  if key.split("/", 1)[0] == target]
+        # If both framework-only and RID-specific graphs exist, do not assume
+        # the extension will be available from whichever graph the build uses.
+        return bool(graphs) and all(isinstance(graph, dict) and any(
+            name.lower().startswith("microsoft.testing.extensions.trxreport/")
+            and isinstance(value, dict) and value.get("type") == "package"
+            for name, value in graph.items()) for graph in graphs)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 
 
@@ -337,8 +355,7 @@ def prepare(root, plan, ready, run):
             reason = "missing-assets"
         assets = cwd / props.get("ProjectAssetsFile", "")
         native = info["runner"] in ("bridge", "Microsoft.Testing.Platform")
-        trx = not native or evidence == "trx" or (evidence == "auto" and supports_trx(assets))
-        info["evidence"] = "trx" if trx else "summary"
+        evidence_kinds = []
         built = step("build", ["dotnet", "build", "./" + path.name, "--no-restore",
                                "--configuration", configuration], reason)
         if not built:
@@ -346,9 +363,13 @@ def prepare(root, plan, ready, run):
         elif info["runner"] == "Microsoft.Testing.Platform" and ipc is False:
             reason = "ipc-unavailable"
         for index, framework in enumerate(info["frameworks"] or [None], 1):
+            trx = not native or evidence == "trx" or (evidence == "auto" and supports_trx(assets, framework))
+            kind = "trx" if trx else "summary"
+            evidence_kinds.append(kind)
             args = test_args("./" + path.name, info["runner"], framework, trx)
             args[2:2] = ["--configuration", configuration, "--no-build"]
-            step(f"tests-{index}", args, reason, kind=info["evidence"])
+            step(f"tests-{index}", args, reason, kind=kind)
+        info["evidence"] = evidence_kinds[0] if len(set(evidence_kinds)) == 1 else "mixed"
         rows = results[-max(1, len(info["frameworks"])):]
         info["executed"] = all(r.get("tests") and r["tests"]["passed"] + r["tests"]["failed"] > 0
                                for r in rows)

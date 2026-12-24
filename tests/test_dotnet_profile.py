@@ -149,6 +149,69 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(blocks["api-2-tests-1"], "environment-unconfirmed")
             self.assertEqual(blocks["integration-3-tests-1"], "environment-unconfirmed")
 
+    def test_trx_is_selected_per_framework(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Example.csproj").touch()
+            (root / "global.json").write_text(json.dumps({
+                "test": {"runner": "Microsoft.Testing.Platform"}}))
+            extension = "Microsoft.Testing.Extensions.TrxReport/2.0.0"
+            (root / "assets.json").write_text(json.dumps({
+                "libraries": {extension: {"type": "package"}},
+                "targets": {"net9.0": {}, "net10.0": {extension: {"type": "package"}}},
+                "project": {"frameworks": {"net9.0": {"targetAlias": "net9.0"},
+                                            "net10.0": {"targetAlias": "net10.0"}}},
+            }))
+            props = dict.fromkeys(profile.PROPERTIES.split(","), "")
+            props.update(TargetFrameworks="net9.0;net10.0", ProjectAssetsFile="assets.json")
+            planned = []
+
+            def run(check, cwd, block, inspect, **kwargs):
+                if check["id"].endswith("sdk"):
+                    self.assertEqual(inspect(b"10.0.100", 0), "completed")
+                if check["id"].endswith("properties"):
+                    self.assertEqual(inspect(json.dumps({"Properties": props}).encode(), 0), "completed")
+                if "-tests-" in check["id"]:
+                    self.assertIsNone(block)
+                    planned.append(check)
+                return {"status": "BLOCKED" if block else "PASS"}
+
+            for setting, kinds in [("auto", ["summary", "trx"]), ("trx", ["trx", "trx"]),
+                                   ("console", ["summary", "summary"])]:
+                with self.subTest(setting=setting):
+                    planned.clear()
+                    plan = {"dotnet": [{"project": "Example.csproj", "profile": "unit"}],
+                            "evidence": setting}
+                    with patch.object(profile, "ipc_available", return_value=True):
+                        _, _, diagnostics = profile.prepare(root, plan, ["unit"], run)
+                    self.assertEqual(diagnostics[0]["evidence"], "mixed" if setting == "auto" else kinds[0])
+                    self.assertEqual([x["kind"] for x in planned], kinds)
+                    self.assertEqual(["--report-trx" in x["argv"] for x in planned],
+                                     [kind == "trx" for kind in kinds])
+                    self.assertEqual([x["argv"][x["argv"].index("--framework") + 1] for x in planned],
+                                     ["net9.0", "net10.0"])
+
+    def test_trx_target_alias_and_runtime_graphs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "project.assets.json"
+            extension = "Microsoft.Testing.Extensions.TrxReport/2.0.0"
+            graph = {extension: {"type": "package"}}
+            target = "net10.0-windows7.0"
+            alias = "net10.0-windows"
+            data = {"libraries": graph, "targets": {target: graph},
+                    "project": {"frameworks": {target: {"targetAlias": alias}}}}
+            assets.write_text(json.dumps(data))
+            self.assertTrue(profile.supports_trx(assets, alias))
+            self.assertFalse(profile.supports_trx(assets, "net9.0"))
+            data["targets"][target + "/win-x64"] = {}
+            assets.write_text(json.dumps(data))
+            self.assertFalse(profile.supports_trx(assets, alias))
+            data["targets"][target + "/win-x64"] = graph
+            assets.write_text(json.dumps(data))
+            self.assertTrue(profile.supports_trx(assets, alias))
+            assets.write_text(json.dumps({"libraries": graph}))
+            self.assertFalse(profile.supports_trx(assets, alias))
+
     def test_no_outside_project(self):
         with self.assertRaises(ValueError):
             profile.prepare(Path.cwd(), {"dotnet": [
@@ -196,7 +259,8 @@ class DotnetSmoke(unittest.TestCase):
                 data = json.loads(report.read_bytes())
                 self.assertEqual(result.returncode, 0, data)
                 if console:
-                    self.assertFalse(profile.supports_trx(root / "obj/project.assets.json"))
+                    framework = data["diagnostics"][0]["frameworks"][0]
+                    self.assertFalse(profile.supports_trx(root / "obj/project.assets.json", framework))
                     self.assertEqual(data["checks"][-1]["kind"], "summary")
                 self.assertEqual(data["diagnostics"][0]["runner"], runner)
                 self.assertEqual(data["diagnostics"][0]["sdk"], os.environ["TEST_SDK"])
