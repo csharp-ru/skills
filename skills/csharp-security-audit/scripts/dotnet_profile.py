@@ -321,7 +321,13 @@ def prepare(root, plan, ready, run):
             if code:
                 return "evaluation-unavailable"
             try:
-                props.update(properties(data))
+                evaluated_props = properties(data)
+                # MSBuild returns each requested property as a string, including
+                # empty values. Do not retain partial or incorrectly typed evidence.
+                if (not isinstance(evaluated_props, dict) or not all(
+                        isinstance(evaluated_props.get(key), str) for key in PROPERTIES.split(","))):
+                    return "evaluation-unavailable"
+                props.update(evaluated_props)
                 info["staticGraph"] = props.get("RestoreUseStaticGraphEvaluation", "").lower() == "true"
                 mode = runner(cwd)
                 if mode == "VSTest" and props["TestingPlatformDotnetTestSupport"].lower() == "true":
