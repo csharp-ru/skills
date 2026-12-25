@@ -149,6 +149,48 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(blocks["api-2-tests-1"], "environment-unconfirmed")
             self.assertEqual(blocks["integration-3-tests-1"], "environment-unconfirmed")
 
+    def test_incomplete_evaluation_blocks_only_affected_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("Incomplete.csproj", "Healthy.csproj", "assets.json"):
+                (root / name).touch()
+            plan = {"dotnet": [{"project": name, "profile": "unit"}
+                               for name in ("Incomplete.csproj", "Healthy.csproj")]}
+            valid = dict.fromkeys(profile.PROPERTIES.split(","), "")
+            valid.update(TargetFramework="net10.0", ProjectAssetsFile="assets.json")
+            for invalid in (
+                {k: v for k, v in valid.items() if k != "ProjectAssetsFile"},
+                dict(valid, ProjectAssetsFile=None),
+                dict(valid, ProjectAssetsFile=[]),
+                dict(valid, TargetFramework=None),
+            ):
+                with self.subTest(invalid=invalid):
+                    blocks = {}
+
+                    def run(check, cwd, block, inspect, **kwargs):
+                        blocks[check["id"]] = block
+                        if block:
+                            return {"status": "BLOCKED"}
+                        if check["id"].endswith("-sdk"):
+                            self.assertEqual(inspect(b"10.0.100", 0), "completed")
+                        elif check["id"].endswith("-properties"):
+                            props = invalid if check["project"] == "Incomplete.csproj" else valid
+                            decision = inspect(json.dumps({"Properties": props}).encode(), 0)
+                            self.assertEqual(decision, "evaluation-unavailable" if props is invalid
+                                             else "completed")
+                            if decision != "completed":
+                                return {"status": "BLOCKED"}
+                        return {"status": "PASS"}
+
+                    with patch.object(profile, "ipc_available", return_value=True):
+                        _, _, info = profile.prepare(root, plan, ["unit"], run)
+                    self.assertEqual(blocks["unit-1-build"], "evaluation-unavailable")
+                    self.assertEqual(blocks["unit-1-tests-1"], "evaluation-unavailable")
+                    self.assertFalse(info[0]["executed"])
+                    self.assertIsNone(blocks["unit-2-build"])
+                    self.assertIsNone(blocks["unit-2-tests-1"])
+                    self.assertEqual(info[1]["frameworks"], ["net10.0"])
+
     def test_trx_is_selected_per_framework(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
