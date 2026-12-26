@@ -202,7 +202,14 @@ def properties(data):
     start = re.search(rb"(?m)^\{", data)
     if not start:
         raise ValueError("Missing MSBuild response")
-    return json.loads(data[start.start():])["Properties"]
+    return json.loads(data[start.start():], object_pairs_hook=unique_fields)["Properties"]
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate MSBuild property response field")
+    return result
 
 
 def audit_reason(data, code, info=None):
@@ -216,7 +223,12 @@ def audit_reason(data, code, info=None):
         return "restore-error"
     try:
         props = properties(data)
-        audited, total, skipped = (int(props[k]) for k in AUDIT.split(","))
+        counts = [props[k] for k in AUDIT.split(",")]
+        # Multi-property MSBuild output contains string values. Coercion can
+        # turn booleans or fractional JSON numbers into successful counters.
+        if not all(isinstance(value, str) and re.fullmatch(r"[0-9]+", value) for value in counts):
+            return "audit-unavailable"
+        audited, total, skipped = map(int, counts)
         if info is not None:
             info["restore"] = dict(audited=audited, total=total, skipped=skipped)
         if audited == total > 0 and skipped == 0:

@@ -26,6 +26,22 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(profile.audit_reason(b"NU1904", 1), "policy-failure")
         self.assertEqual(profile.classify(b"Permission denied NamedPipeServerStream", 1), "ipc-denied")
 
+    def test_audit_counters_require_unambiguous_msbuild_strings(self):
+        for counters in ([True, True, False], [2, 2, 0], [2.9, 2.1, 0.9],
+                         ["2", "2", "-0"], ["2", "2", " 0"], ["2", "2", "０"]):
+            with self.subTest(counters=counters):
+                data = {"Properties": dict(zip(profile.AUDIT.split(","), counters))}
+                info = {}
+                self.assertEqual(profile.audit_reason(json.dumps(data).encode(), 0, info), "audit-unavailable")
+                self.assertNotIn("restore", info)
+        data = (b'{"Properties":{"RestoreProjectsAuditedCount":"1","RestoreProjectCount":"2",'
+                b'"RestoreProjectsAuditedCount":"2","RestoreSkippedCount":"0"}}')
+        self.assertEqual(profile.audit_reason(data, 0), "audit-unavailable")
+        valid = {"Properties": dict(zip(profile.AUDIT.split(","), ["2", "2", "0"]))}
+        info = {}
+        self.assertEqual(profile.audit_reason(json.dumps(valid).encode(), 0, info), "completed")
+        self.assertEqual(info["restore"], {"audited": 2, "total": 2, "skipped": 0})
+
     def test_summary(self):
         raw = b"Test run summary: Passed!\n  total: 3\n  succeeded: 3\n  failed: 0\n  skipped: 0\n"
         self.assertEqual(profile.mtp_counts(raw)["passed"], 3)
