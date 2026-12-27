@@ -12,6 +12,7 @@ from pathlib import Path
 
 PROPERTIES = ("RestoreUseStaticGraphEvaluation,TargetFramework,TargetFrameworks,ProjectAssetsFile,NuGetAudit,NuGetAuditMode,"
               "NuGetAuditLevel,IsTestingPlatformApplication,TestingPlatformDotnetTestSupport")
+DISCOVERY_PROPERTIES = "IsTestProject,IsTestingPlatformApplication,EnableMSTestRunner,TargetFramework,TargetFrameworks"
 AUDIT = "RestoreProjectsAuditedCount,RestoreProjectCount,RestoreSkippedCount"
 PROFILES = {"unit", "integration", "api"}
 
@@ -86,9 +87,9 @@ def discover(root, evaluate=False):
                 raw = subprocess.check_output(
                     ["dotnet", "msbuild", "./" + path.name, "-verbosity:quiet",
                      "-p:Configuration=Release",
-                     "-getProperty:IsTestProject,IsTestingPlatformApplication,EnableMSTestRunner,TargetFramework,TargetFrameworks"],
+                     "-getProperty:" + DISCOVERY_PROPERTIES],
                     cwd=path.parent, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-                props = properties(raw)
+                props = properties(raw, DISCOVERY_PROPERTIES)
                 test = test or any(props[key].lower() == "true" for key in (
                     "IsTestProject", "IsTestingPlatformApplication", "EnableMSTestRunner"))
                 # The outer build may not apply target-specific test properties.
@@ -197,12 +198,17 @@ def test_args(project, mode, framework, trx=True):
     return args + ["--logger", "trx"]
 
 
-def properties(data):
+def properties(data, required=None):
     # SDK diagnostics can precede the final MSBuild JSON document.
     start = re.search(rb"(?m)^\{", data)
     if not start:
         raise ValueError("Missing MSBuild response")
-    return json.loads(data[start.start():], object_pairs_hook=unique_fields)["Properties"]
+    props = json.loads(data[start.start():], object_pairs_hook=unique_fields)["Properties"]
+    # Check every requested field before any truthy test marker can short-circuit evaluation.
+    if required and (not isinstance(props, dict) or not all(
+            isinstance(props.get(key), str) for key in required.split(","))):
+        raise ValueError("Incomplete or non-string MSBuild property response")
+    return props
 
 
 def unique_fields(pairs):
@@ -333,13 +339,7 @@ def prepare(root, plan, ready, run):
             if code:
                 return "evaluation-unavailable"
             try:
-                evaluated_props = properties(data)
-                # MSBuild returns each requested property as a string, including
-                # empty values. Do not retain partial or incorrectly typed evidence.
-                if (not isinstance(evaluated_props, dict) or not all(
-                        isinstance(evaluated_props.get(key), str) for key in PROPERTIES.split(","))):
-                    return "evaluation-unavailable"
-                props.update(evaluated_props)
+                props.update(properties(data, PROPERTIES))
                 info["staticGraph"] = props.get("RestoreUseStaticGraphEvaluation", "").lower() == "true"
                 mode = runner(cwd)
                 if mode == "VSTest" and props["TestingPlatformDotnetTestSupport"].lower() == "true":
