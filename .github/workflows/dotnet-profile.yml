@@ -36,3 +36,24 @@ jobs:
           EXECUTION_HARNESS: ${{ runner.temp }}/harness.py
           DOTNET_CLI_TELEMETRY_OPTOUT: '1'
         run: python3 -m unittest discover -s tests -v
+  review-memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned shared review-memory
+        env:
+          REVISION: 8e26c16371b3ba1fa3d19403df243875d85685718cfe429ff61e22583b168910
+        run: |
+          set -eu
+          git init --object-format=sha256 "$RUNNER_TEMP/shared-memory"
+          git -C "$RUNNER_TEMP/shared-memory" fetch --no-tags --depth=1 https://github.com/Angular-RU/skills.git "$REVISION"
+          test "$(git -C "$RUNNER_TEMP/shared-memory" rev-parse FETCH_HEAD)" = "$REVISION"
+          git -C "$RUNNER_TEMP/shared-memory" checkout --detach FETCH_HEAD
+      - name: Test shared memory with synthetic checkouts and no model
+        env:
+          REVIEW_MEMORY_SCRIPTS: ${{ runner.temp }}/shared-memory/skills/review-memory/scripts
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s tests -p test_shared_review_memory.py -v
