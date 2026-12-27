@@ -132,6 +132,34 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(plan["inventory"]["nonTests"], ["Plain.csproj"])
             self.assertEqual(plan["dotnet"], [{"project": "ReleaseUnitTests.csproj", "profile": "unit"}])
 
+    def test_evaluated_discovery_rejects_incomplete_properties_even_with_static_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "MalformedUnitTests.csproj").write_text("<IsTestProject>true</IsTestProject>")
+            (root / "MalformedPlain.csproj").write_text("<Project/>")
+            (root / "HealthyUnitTests.csproj").write_text("<Project/>")
+            normal = dict(IsTestProject="false", IsTestingPlatformApplication="false",
+                          EnableMSTestRunner="false", TargetFramework="net10.0", TargetFrameworks="")
+            for invalid in (
+                {k: v for k, v in normal.items() if k != "EnableMSTestRunner"},
+                dict(normal, EnableMSTestRunner=None),
+                dict(normal, TargetFramework=10),
+                dict(normal, TargetFrameworks=False),
+            ):
+                with self.subTest(invalid=invalid):
+                    def evaluate(args, **kwargs):
+                        props = (dict(normal, IsTestProject="true")
+                                 if args[2] == "./HealthyUnitTests.csproj" else invalid)
+                        return json.dumps({"Properties": props}).encode()
+
+                    with patch.object(subprocess, "check_output", side_effect=evaluate):
+                        plan = profile.discover(root, evaluate=True)
+                    self.assertEqual(plan["inventory"]["nonTests"], [])
+                    self.assertEqual(plan["inventory"]["unknown"],
+                                     ["MalformedPlain.csproj", "MalformedUnitTests.csproj"])
+                    self.assertEqual(plan["dotnet"],
+                                     [{"project": "HealthyUnitTests.csproj", "profile": "unit"}])
+
     def test_runners(self):
         for runner, flag in [("VSTest", "--logger"), ("bridge", "--"),
                              ("Microsoft.Testing.Platform", "--project")]:
