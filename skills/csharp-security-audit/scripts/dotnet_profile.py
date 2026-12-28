@@ -150,10 +150,15 @@ def runner(directory):
     for parent in (directory, *directory.parents):
         config = parent / "global.json"
         if config.is_file():
-            name = json.loads(config.read_text(encoding="utf-8-sig")).get("test", {}).get("runner", "VSTest")
-            if name not in ("VSTest", "Microsoft.Testing.Platform"):
-                raise ValueError("unknown runner")
-            return name
+            # Match the SDK's comment handling without altering JSON string literals.
+            source = re.sub(r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*.*?\*/',
+                            lambda match: match[0] if match[0].startswith('"') else " ",
+                            config.read_text(encoding="utf-8-sig"), flags=re.S)
+            name = json.loads(source, object_pairs_hook=unique_fields).get("test", {}).get("runner", "VSTest")
+            for known in ("VSTest", "Microsoft.Testing.Platform"):
+                if isinstance(name, str) and name.isascii() and name.lower() == known.lower():
+                    return known
+            raise ValueError("unknown runner")
     return "VSTest"
 
 
@@ -214,7 +219,7 @@ def properties(data, required=None):
 def unique_fields(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
-        raise ValueError("Duplicate MSBuild property response field")
+        raise ValueError("Duplicate JSON field")
     return result
 
 
