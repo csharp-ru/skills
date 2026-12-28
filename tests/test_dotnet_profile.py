@@ -168,6 +168,43 @@ class ProfileTest(unittest.TestCase):
                 self.assertIn(arg, args)
             self.assertEqual("--report-trx" in args, runner != "VSTest")
 
+    def test_global_json_runner_comments_and_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "nested"
+            nested.mkdir()
+            config = root / "global.json"
+            for document, expected in [
+                ('{}', "VSTest"),
+                ('{"test":{"runner":"vstest"}}', "VSTest"),
+                ('{"test":{"runner":"microsoft.testing.platform"}}', "Microsoft.Testing.Platform"),
+                ('// SDK settings\n{"sdk":{"errorMessage":"https://example.test/a/*literal*/ and \\"// quoted\\""},'
+                 '/* test settings */"test":{"runner":"Microsoft.Testing.Platform"}}', "Microsoft.Testing.Platform"),
+            ]:
+                with self.subTest(document=document):
+                    config.write_text(document)
+                    self.assertEqual(profile.runner(nested), expected)
+            (nested / "global.json").write_text('{}')
+            self.assertEqual(profile.runner(nested), "VSTest")
+
+    def test_global_json_runner_rejects_invalid_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "global.json"
+            for document in [
+                '{"test":{"runner":"VSTest","runner":"Microsoft.Testing.Platform"}}',
+                '{"test":{},"test":{"runner":"VSTest"}}',
+                '{"test":{"runner":"VSTest",}}',
+                '{"test":{"runner":"VSTest"}}/* unterminated',
+                '{"test":{"runner":"VSTest/*literal*/"}}',
+                '{"test":{"runner":"unknown"}}',
+                '{"sdk":{"version":1/* comment */0}}',
+            ]:
+                with self.subTest(document=document):
+                    config.write_text(document)
+                    with self.assertRaises(ValueError):
+                        profile.runner(root)
+
     def test_scoped_readiness(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -239,8 +276,8 @@ class ProfileTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Example.csproj").touch()
-            (root / "global.json").write_text(json.dumps({
-                "test": {"runner": "Microsoft.Testing.Platform"}}))
+            (root / "global.json").write_text(
+                '// native MTP\n{"test": {/* runner */ "runner": "microsoft.testing.platform"}}')
             extension = "Microsoft.Testing.Extensions.TrxReport/2.0.0"
             (root / "assets.json").write_text(json.dumps({
                 "libraries": {extension: {"type": "package"}},
