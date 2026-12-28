@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - name: Fetch pinned shared review-memory
         env:
-          REVISION: 8e26c16371b3ba1fa3d19403df243875d85685718cfe429ff61e22583b168910
+          REVISION: 99f6098afa99504f3a98fabe849e5350c9132866e4b07cd107fb752e750ea1d8
         run: |
           set -eu
           git init --object-format=sha256 "$RUNNER_TEMP/shared-memory"
