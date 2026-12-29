@@ -22,10 +22,10 @@ jobs:
           dotnet-version: ${{ matrix.sdk }}
       - name: Fetch pinned shared harness
         env:
-          REVISION: 718777772f106ddbf1985dac79444816ec7c20fdf9ef0a579e561bb641f34a5b
+          REVISION: 732903ec21852be5ea11230fd8872dbeaa5f1a8f
         run: |
           set -eu
-          git init --object-format=sha256 "$RUNNER_TEMP/shared"
+          git init --object-format=sha1 "$RUNNER_TEMP/shared"
           git -C "$RUNNER_TEMP/shared" fetch --no-tags --depth=1 https://github.com/Angular-RU/skills.git "$REVISION"
           test "$(git -C "$RUNNER_TEMP/shared" rev-parse FETCH_HEAD)" = "$REVISION"
           git -C "$RUNNER_TEMP/shared" show FETCH_HEAD:skills/execution-harness/scripts/harness.py > "$RUNNER_TEMP/harness.py"
@@ -45,10 +45,10 @@ jobs:
           persist-credentials: false
       - name: Fetch pinned shared review-memory
         env:
-          REVISION: 99f6098afa99504f3a98fabe849e5350c9132866e4b07cd107fb752e750ea1d8
+          REVISION: 732903ec21852be5ea11230fd8872dbeaa5f1a8f
         run: |
           set -eu
-          git init --object-format=sha256 "$RUNNER_TEMP/shared-memory"
+          git init --object-format=sha1 "$RUNNER_TEMP/shared-memory"
           git -C "$RUNNER_TEMP/shared-memory" fetch --no-tags --depth=1 https://github.com/Angular-RU/skills.git "$REVISION"
           test "$(git -C "$RUNNER_TEMP/shared-memory" rev-parse FETCH_HEAD)" = "$REVISION"
           git -C "$RUNNER_TEMP/shared-memory" checkout --detach FETCH_HEAD
