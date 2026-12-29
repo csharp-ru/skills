@@ -132,6 +132,41 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(plan["inventory"]["nonTests"], ["Plain.csproj"])
             self.assertEqual(plan["dotnet"], [{"project": "ReleaseUnitTests.csproj", "profile": "unit"}])
 
+    def test_non_test_exclusions_are_configuration_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ReleaseUnitTests.csproj").write_text('<IsTestProject>true</IsTestProject>')
+            (root / "DebugUnitTests.csproj").write_text('<Project/>')
+
+            def evaluate(args, **kwargs):
+                is_test = args[2] == "./ReleaseUnitTests.csproj"
+                return json.dumps({"Properties": dict(
+                    IsTestProject=str(is_test).lower(), IsTestingPlatformApplication="false",
+                    EnableMSTestRunner="false", TargetFramework="net10.0", TargetFrameworks="")}).encode()
+
+            with patch.object(subprocess, "check_output", side_effect=evaluate):
+                plan = profile.discover(root, evaluate=True)
+            self.assertEqual(plan["inventory"]["nonTests"], ["DebugUnitTests.csproj"])
+            plan["configuration"] = "Debug"
+            def run(check, cwd, block, inspect, **kwargs):
+                return {"status": "BLOCKED" if block else "PASS"}
+            with patch.object(profile, "ipc_available", return_value=True):
+                checks, _, _ = profile.prepare(root, plan, [], run)
+                self.assertIn("DebugUnitTests.csproj", [c["project"] for c in checks])
+                self.assertEqual(checks[-1]["id"], "unclassified-2-classification")
+                # Old plans default to the discovery configuration (Release).
+                plan["inventory"].pop("nonTestsConfiguration")
+                checks, _, _ = profile.prepare(root, plan, [], run)
+                self.assertEqual(checks[-1]["id"], "unclassified-2-classification")
+                plan["configuration"] = "Release"
+                checks, _, _ = profile.prepare(root, plan, [], run)
+                self.assertNotIn("DebugUnitTests.csproj", [c["project"] for c in checks])
+                # Explicitly reclassified Debug exclusions can be retained.
+                plan["configuration"] = "Debug"
+                plan["inventory"]["nonTestsConfiguration"] = "Debug"
+                checks, _, _ = profile.prepare(root, plan, [], run)
+                self.assertNotIn("DebugUnitTests.csproj", [c["project"] for c in checks])
+
     def test_evaluated_discovery_rejects_incomplete_properties_even_with_static_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
