@@ -32,6 +32,8 @@ npx skills add csharp-ru/skills --skill csharp-ru-engineering-review --global
 
 ## Локальная память ревью
 
+Для статуса Harness², дашборда и оценки правил используй актуальный общий review-memory из Angular-RU/skills. Обновление через `npx skills update --global`. Отчет и замеры описаны в [инструкции](https://github.com/Angular-RU/skills/tree/main/skills/review-memory). Новые поля доступны после обновления общей версии.
+
 Общий навык [review-memory](https://github.com/Angular-RU/skills/tree/main/skills/review-memory) использует Python 3.10+ и SQLite для Angular, C# и общих инженерных проверок. Установи его отдельно из Angular-RU/skills. До его установки C#-навыки работают без памяти.
 
 ```sh
