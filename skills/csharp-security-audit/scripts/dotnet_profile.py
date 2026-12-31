@@ -110,7 +110,7 @@ def discover(root, evaluate=False):
             group = "unclassified"
         projects.append({"project": rel, "profile": group})
     return {"dotnet": projects, "configuration": "Release", "evidence": "auto",
-            "inventory": {"unknown": unknown, "nonTests": non_tests,
+            "inventory": {"unknown": unknown, "nonTests": non_tests, "nonTestsConfiguration": "Release",
                                              "context": context, "dependencyHints": hints}}
 
 
@@ -292,7 +292,13 @@ def prepare(root, plan, ready, run):
                    if p.suffix.lower() in {".csproj", ".vbproj", ".fsproj"}]
         if sorted(listed) != sorted(current):
             raise ValueError("inventory changed")
-        specs.extend((root / rel, "unclassified") for rel in inventory["unknown"])
+        excluded_configuration = inventory.get("nonTestsConfiguration", "Release")
+        if excluded_configuration not in ("Debug", "Release"):
+            raise ValueError("invalid non-test classification configuration")
+        unresolved = inventory["unknown"]
+        if excluded_configuration != configuration:
+            unresolved = unresolved + inventory["nonTests"]
+        specs.extend((root / rel, "unclassified") for rel in unresolved)
     checks, results, diagnostics = [], [], []
     ipc = ipc_available()
     for i, (path, profile) in enumerate(specs, 1):
